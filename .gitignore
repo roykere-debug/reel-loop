@@ -1,0 +1,16 @@
+# your own numbers - the sample file is the one that ships
+data/reels-insights.json
+data/what-works.md
+data/history/
+
+# reel_research.py output
+research/
+
+# media
+*.mp4
+*.mov
+*.wav
+*.mp3
+
+__pycache__/
+.DS_Store
