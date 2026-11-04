@@ -44,7 +44,12 @@ YTDLP_RETRY = [
 
 
 def run(cmd, **kw):
-    return subprocess.run(cmd, check=True, capture_output=True, text=True, **kw)
+    try:
+        return subprocess.run(cmd, check=True, capture_output=True, text=True,
+                              **kw)
+    except subprocess.CalledProcessError as e:
+        tail = "\n".join((e.stderr or "").strip().splitlines()[-4:])
+        sys.exit(f"\n{cmd[0]} failed:\n{tail}\n")
 
 
 def need(tool, install):
@@ -59,10 +64,12 @@ def shortcode(url):
 
 def download(url, out):
     print(f"  downloading (a first 429 is normal, it retries) ...")
-    run(["yt-dlp", "--no-warnings", *YTDLP_RETRY,
+    # One request for both the video and its metadata. Instagram rate-limits
+    # per request, so a second call just for the JSON doubles the odds of a
+    # 429 that outlasts every retry.
+    run(["yt-dlp", "--no-warnings", *YTDLP_RETRY, "--write-info-json",
          "-o", str(out / "target.%(ext)s"), url])
-    run(["yt-dlp", "--no-warnings", *YTDLP_RETRY, "--skip-download",
-         "-J", "-o", "-", url], stdout=open(out / "meta.json", "w"))
+    (out / "target.info.json").replace(out / "meta.json")
 
 
 def probe(mp4):
@@ -191,7 +198,9 @@ def main():
         print(f"\n== {url}  ->  {out}/")
 
         mp4 = out / "target.mp4"
-        if not mp4.exists():
+        meta_path = out / "meta.json"
+        if not (mp4.exists() and meta_path.exists()
+                and meta_path.stat().st_size > 0):
             download(url, out)
         meta = json.loads((out / "meta.json").read_text())
         dur, w, h, fps = probe(mp4)
