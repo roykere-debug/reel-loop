@@ -51,6 +51,7 @@ opacity:.55;width:var(--w);min-width:2px;margin-inline-start:6px;vertical-align:
 .pat .fill.alt{background:var(--dead)}
 .pat .val{position:absolute;inset-inline-start:8px;top:1px;font-size:13px;font-weight:600}
 .pat h3{grid-column:1/-1;font-size:14px;margin:6px 0 0}
+p,li,td,h1,.caption{unicode-bidi:plaintext}  /* Hebrew and English mix */
 ul{margin:6px 0;padding-inline-start:20px}
 .sheet{max-width:100%;max-height:560px;border-radius:8px;border:1px solid var(--line);display:block}
 .caption{white-space:pre-wrap;background:var(--bg);border-radius:8px;padding:12px}

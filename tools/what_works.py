@@ -84,7 +84,9 @@ def enrich(rows, today, cues):
         d["comments_per_1k"] = round(1000 * (r.get("comments") or 0) / v, 1) if v else 0.0
         d["saves_per_1k"] = round(1000 * (r.get("saved") or 0) / v, 1) if v else 0.0
         d["shares_per_1k"] = round(1000 * (r.get("shares") or 0) / v, 1) if v else 0.0
-        head = (r.get("caption") or "").strip().split("\n")[0]
+        # Instagram pads some captions with invisible bidi marks and tabs.
+        cap = re.sub(r"[\u200e\u200f\u2066-\u2069\t]", "", r.get("caption") or "")
+        head = cap.strip().split("\n")[0] or "—"
         d["hook"] = head[:58] + ("…" if len(head) > 58 else "")
         d["has_comment_cue"] = bool(cues["comment"].search(r.get("caption") or ""))
         d["has_question"] = bool(cues["question"].search(head))
