@@ -450,7 +450,8 @@ def main():
     a = ap.parse_args()
 
     if a.demo:
-        a.data = "data/reels-insights.sample.json"
+        a.data = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                              "..", "data", "reels-insights.sample.json")
         a.out = os.path.join(tempfile.gettempdir(), "reel-loop-demo.md")
         a.snapshot = False
     if not os.path.exists(a.data):
