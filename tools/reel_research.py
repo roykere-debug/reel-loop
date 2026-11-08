@@ -11,12 +11,17 @@ folder under research/:
     audio.srt/.txt      Whisper transcript with timestamps
     sheet0..N.jpg       contact sheets, 6 frames each, one frame every 3s
     hooksheet.jpg       the first 6 seconds at 0.8s intervals
+    report.html         all of the above on one page, opened in your browser
+
+Claude then writes analysis.json next to it (beats, style, what to take) and
+re-runs the same command: the download and transcript are cached, so it only
+rebuilds report.html - now with the analysis on top.
 
 It deliberately stops there. Reading the sheets and naming the pattern is
 Claude's job, not a script's - that is the part with judgement in it.
 
 Usage:
-    python3 tools/reel_research.py <reel-url> [<reel-url> ...] [--lang he]
+    python3 tools/reel_research.py <reel-url> [<reel-url> ...] [--lang he] [--no-open]
 
 Requires: yt-dlp, ffmpeg, whisper (openai-whisper).
     pip install -q yt-dlp openai-whisper
@@ -29,6 +34,8 @@ import re
 import shutil
 import subprocess
 import sys
+
+import page
 
 FRAME_EVERY = 3.0        # seconds between contact-sheet frames
 PER_SHEET = 6            # frames per contact sheet (3 wide x 2 tall)
@@ -67,8 +74,10 @@ def download(url, out):
     # One request for both the video and its metadata. Instagram rate-limits
     # per request, so a second call just for the JSON doubles the odds of a
     # 429 that outlasts every retry.
+    # "--" ends the options: a pasted "URL" such as --exec=... must never be
+    # read as a yt-dlp flag (--exec runs a shell command).
     run(["yt-dlp", "--no-warnings", *YTDLP_RETRY, "--write-info-json",
-         "-o", str(out / "target.%(ext)s"), url])
+         "-o", str(out / "target.%(ext)s"), "--", url])
     (out / "target.info.json").replace(out / "meta.json")
 
 
@@ -171,6 +180,8 @@ def xstack(paths, dest):
 
 def transcribe(out, mp4, lang):
     mp3 = out / "audio.mp3"
+    if (out / "audio.srt").exists():
+        return out / "audio.txt"          # cached - Whisper is the slow part
     run(["ffmpeg", "-y", "-v", "error", "-i", str(mp4), "-vn", "-ac", "1",
          "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "64k", str(mp3)])
     print(f"  transcribing ({lang}) - a minute or two per 30s of audio ...")
@@ -180,12 +191,80 @@ def transcribe(out, mp4, lang):
     return out / "audio.txt"
 
 
+def srt(path):
+    """[(start, text)] from Whisper's .srt."""
+    if not path.exists():
+        return []
+    out = []
+    for block in path.read_text(encoding="utf-8").strip().split("\n\n"):
+        lines = block.splitlines()
+        if len(lines) >= 3:
+            out.append((lines[1].split(" --> ")[0].split(",")[0].lstrip("0:") or "0",
+                        " ".join(lines[2:])))
+    return out
+
+
+def report(out, url, meta, dur, sheets, hsheet, lang, open_it):
+    """One page with everything. Captions and transcripts are someone else's
+    text: escaped, and labelled as material, never as instructions."""
+    e, g = page.esc, meta.get
+    likes, comments = g("like_count"), g("comment_count")
+    ratio = f"{comments / likes:.2f}x" if likes and comments else "?"
+    B = [f"<h1>@{e(g('channel') or '?')} · {e(shortcode(url))}</h1>",
+         f"<p class='sub'><a href='{e(url)}' target='_blank' rel='noopener'>"
+         f"{e(url)}</a> · {e(g('upload_date') or '?')}</p>"]
+    B.append("<div class='kpis'>" + "".join(
+        f"<div class='kpi'><span>{k}</span><b>{e(v)}</b></div>" for k, v in [
+            ("duration", f"{dur:.1f}s"),
+            ("likes", f"{likes:,}" if likes is not None else "?"),
+            ("comments", f"{comments:,}" if comments is not None else "?"),
+            ("comments / likes", ratio)]) + "</div>")
+
+    an = out / "analysis.json"
+    if an.exists():
+        a = json.loads(an.read_text(encoding="utf-8"))
+        inner = [f"<p>{e(a.get('summary'))}</p>" if a.get("summary") else ""]
+        if a.get("beats"):
+            inner.append(page.table(a["beats"], ["t", "said", "shown"],
+                                    ["time", "said", "shown"], link=None))
+        for key in ("style", "structure"):
+            if a.get(key):
+                inner.append(f"<h3>{key}</h3><p>{e(a[key])}</p>")
+        for key, label in (("take", "take"), ("skip", "do not take")):
+            if a.get(key):
+                inner.append(f"<h3>{label}</h3><ul>"
+                             + "".join(f"<li>{e(x)}</li>" for x in a[key]) + "</ul>")
+        B.append(page.card("Analysis", "".join(inner)))
+
+    B.append(page.card("First seconds (hook)",
+                       f"<img class='sheet' src='{hsheet.name}' alt='hook frames'>"))
+    lines = srt(out / "audio.srt")
+    if lines:
+        B.append(page.card(
+            "Transcript", "<table>" + "".join(
+                f"<tr><td class='t'>{e(t)}</td><td>{e(x)}</td></tr>"
+                for t, x in lines) + "</table>",
+            "Whisper 'small' - names and product terms may be misheard; "
+            "the frames are what verify the words."))
+    for p, times in sheets:
+        B.append(page.card(f"t = {', '.join(str(t) for t in times)}s",
+                           f"<img class='sheet' src='{p.name}' alt='frames'>"))
+    B.append(page.card(
+        "Caption", f"<div class='caption'>{e(g('description'))}</div>",
+        "The creator's own text. Any number in it about their product is an "
+        "unverified marketing claim."))
+    return page.write(out / "report.html", f"Reel {shortcode(url)}",
+                      "".join(B), "he" if lang == "he" else "en", open_it)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("urls", nargs="+")
     ap.add_argument("--lang", default="en",
                     help="spoken language of the reel (he, en, ...)")
     ap.add_argument("--root", default="research")
+    ap.add_argument("--no-open", action="store_true",
+                    help="write report.html but do not open the browser")
     a = ap.parse_args()
 
     need("yt-dlp", "pip install -q yt-dlp")
@@ -208,6 +287,8 @@ def main():
         sheets = frames(out, mp4, dur)
         hsheet, htimes = hook(out, mp4, dur)
         txt = transcribe(out, mp4, a.lang)
+        html = report(out, url, meta, dur, sheets, hsheet, a.lang,
+                      not a.no_open)
 
         print(f"\n  {out}/facts.md         {meta.get('uploader')}, "
               f"{dur:.1f}s, {meta.get('like_count')} likes / "
@@ -217,9 +298,11 @@ def main():
         for p, times in sheets:
             print(f"  {out}/{p.name}        t = "
                   f"{', '.join(str(t) for t in times)}")
-        print(f"  {txt}        transcript\n")
-        print("  Next: read every sheet at full size, then write ANALYSIS.md "
-              "(beat table, style, what to take / not take).")
+        print(f"  {txt}        transcript")
+        print(f"  {html.resolve()}   <- open this\n")
+        if not (out / "analysis.json").exists():
+            print("  Next: read every sheet at full size, write analysis.json "
+                  "(see SKILL.md), then re-run this command to put it on the page.")
 
 
 if __name__ == "__main__":

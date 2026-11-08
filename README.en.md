@@ -8,11 +8,21 @@ Two Claude Code tools that turn your own Instagram numbers into a direction for 
 
 ---
 
+## Start in one command
+
+```bash
+git clone https://github.com/roykere-debug/reel-loop.git && cd reel-loop && ./setup.sh
+```
+
+Installs whatever is missing (`ffmpeg`, `yt-dlp`, `whisper`) and opens a demo dashboard on sample data. Everything after that is a page in your browser — no markdown to read.
+
+---
+
 ## What it does
 
 ### 1. `what_works.py` — what works for *you*
 
-Feed it your reel metrics, get a ranked report:
+Feed it your reel metrics, get a dashboard (`data/what-works.html`) that opens in your browser:
 
 - top 10 by views
 - **strongest hooks** by skip rate — which openings held the viewer through the first three seconds
@@ -28,7 +38,7 @@ With `--snapshot` it also diffs against last week and tells you what moved.
 python3 tools/reel_research.py "https://www.instagram.com/reel/XXXX/"
 ```
 
-Downloads it and produces: facts (uploader, duration, likes, comments, **comments/likes ratio**), contact sheets every 3 seconds, a dense sheet of the first 6 seconds, and a timestamped transcript.
+Downloads it and builds one page, `research/<code>/report.html`: facts (uploader, duration, likes, comments, **comments/likes ratio**), contact sheets every 3 seconds, a dense sheet of the first 6 seconds, and a timestamped transcript.
 
 It stops there on purpose. Reading the sheets and saying *why* a reel worked is judgement, and that stays with Claude or with you.
 
@@ -36,8 +46,10 @@ It stops there on purpose. Reading the sheets and saying *why* a reel worked is 
 
 ## Install
 
+`./setup.sh` does all of this. By hand:
+
 ```bash
-git clone https://github.com/<your-user>/reel-loop.git
+git clone https://github.com/roykere-debug/reel-loop.git
 cd reel-loop
 pip install -q yt-dlp openai-whisper
 ```
@@ -55,8 +67,7 @@ sudo apt-get install -y ffmpeg       # Debian / Ubuntu
 Try it on the sample data first:
 
 ```bash
-python3 tools/what_works.py --data data/reels-insights.sample.json --out /tmp/demo.md
-cat /tmp/demo.md
+python3 tools/what_works.py --demo
 ```
 
 Then with your own — see [docs/fetching-data.md](docs/fetching-data.md):

@@ -18,7 +18,11 @@ Usage:
     python3 tools/what_works.py [--data data/reels-insights.json]
                                 [--out data/what-works.md]
                                 [--min-age-days 7] [--today YYYY-MM-DD]
-                                [--snapshot]
+                                [--snapshot] [--lang he] [--no-open]
+    python3 tools/what_works.py --demo     # try it on the sample data
+
+Writes two files: data/what-works.html - the dashboard, opened in your browser -
+and data/what-works.md, the same numbers as plain text for Claude to read.
 
 --snapshot also saves data/history/<date>.json and adds a "what changed since
 the last run" section: how the reels posted since then are doing, and which
@@ -34,6 +38,10 @@ import json
 import os
 import re
 import statistics
+import sys
+import tempfile
+
+import page
 
 # A reel younger than this is still being distributed; its totals are not yet
 # comparable with a settled one, so it is listed but kept out of the patterns.
@@ -180,6 +188,9 @@ STRINGS = {
         "p_cue": "caption with a comment keyword", "p_nocue": "caption without one",
         "w_skip": "skip rate (lower is better)",
         "w_cpk": "comments per 1,000 (higher is better)",
+        "timeline": "Every reel, oldest to newest (height = views)",
+        "l_settled": "settled", "l_fresh": "fresh", "l_dead": "no distribution",
+        "vs_prev": "vs last run",
     },
     "he": {
         "title": "מה עובד לי באינסטגרם",
@@ -228,6 +239,9 @@ STRINGS = {
         "p_cue": "כיתוב עם מילת תגובה", "p_nocue": "כיתוב בלי מילת תגובה",
         "w_skip": "אחוז נטישה (נמוך = טוב)",
         "w_cpk": "תגובות ל-1,000 (גבוה = טוב)",
+        "timeline": "כל הרילים, מהישן לחדש (גובה = צפיות)",
+        "l_settled": "בשלים", "l_fresh": "טריים", "l_dead": "ללא הפצה",
+        "vs_prev": "מול ההרצה הקודמת",
     },
 }
 
@@ -309,6 +323,116 @@ def changes_since(prev, rows, medians, T):
     return out
 
 
+def dashboard(T, data, today, min_age, rows, settled, fresh, dead, medians,
+              prev, diff_lines, patterns, abbrev):
+    """The same report as the markdown, laid out for a person."""
+    B = [f"<h1>{page.esc(T['title'])}</h1>",
+         f"<p class='sub'>{page.esc(data)} · {today} · "
+         + page.esc(T["counts"].format(settled=len(settled), days=min_age,
+                                       fresh=len(fresh), dead=len(dead)))
+         + "</p>"]
+
+    pm = (prev or {}).get("medians") or {}
+    kpis = []
+    for key, label, good_is_up, fmt in [("views", "m_views", True, "{:,.0f}"),
+                                        ("skip", "m_skip", False, "{:.1f}%"),
+                                        ("comments_per_1k", "m_cpk", True, "{:.1f}")]:
+        delta = ""
+        if key in pm and abs(medians[key] - pm[key]) >= 0.05:
+            d = medians[key] - pm[key]
+            cls = "good" if (d > 0) == good_is_up else "bad"
+            delta = (f"<span class='{cls}'>{'▲' if d > 0 else '▼'} "
+                     f"{abs(d):,.1f} {page.esc(T['vs_prev'])}</span>")
+        kpis.append(f"<div class='kpi'><span>{page.esc(T[label])}</span>"
+                    f"<b>{fmt.format(medians[key])}</b>{delta}</div>")
+    B.append("<div class='kpis'>" + "".join(kpis) + "</div>")
+
+    if diff_lines and any(diff_lines[1:]):  # skip a run where nothing moved
+        items, out = [], []
+        for ln in diff_lines + [""]:
+            if ln.startswith("- "):
+                items.append(f"<li>{page.md_inline(ln[2:])}</li>")
+                continue
+            if items:
+                out.append("<ul>" + "".join(items) + "</ul>")
+                items = []
+            if ln:
+                out.append(f"<p>{page.md_inline(ln)}</p>")
+        B.append(page.card(T["changed"], "".join(out)))
+
+    dead_ids, fresh_ids = {id(r) for r in dead}, {id(r) for r in fresh}
+    top = max(r["views"] for r in rows) or 1
+    bars = []
+    for r in sorted(rows, key=lambda r: r["ts"]):
+        cls = "dead" if id(r) in dead_ids else "fresh" if id(r) in fresh_ids else ""
+        tip = f"{r['ts']} · {r['views']:,} · {r['reels_skip_rate']}% · {r['hook']}"
+        bars.append(f"<a class='{cls}' href='{page.esc(r.get('permalink') or '#')}' "
+                    f"target='_blank' rel='noopener' title='{page.esc(tip)}' "
+                    f"style='height:{max(2, 100 * r['views'] / top):.1f}%'></a>")
+    legend = "".join(f"<span><i style='background:var(--{v})'></i>{page.esc(T[k])}</span>"
+                     for k, v in [("l_settled", "acc"), ("l_fresh", "fresh"),
+                                  ("l_dead", "dead")])
+    B.append(page.card(T["timeline"], f"<div class='timeline'>{''.join(bars)}</div>"
+                       f"<div class='legend'>{legend}</div>"))
+
+    B.append(page.card(T["top10"], page.table(
+        settled[:10], ["hook", "ts", "views", "reels_skip_rate", "watch_s",
+                       "comments_per_1k", "saves_per_1k"],
+        [T["h_hook"], T["h_date"], T["h_views"], T["h_skip"], T["h_watch"],
+         T["h_cpk"], T["h_saves"]], bar="views")))
+
+    B.append("<div class='grid'>")
+    B.append(page.card(T["best_hooks"], page.table(
+        sorted(settled, key=lambda r: r["reels_skip_rate"])[:8],
+        ["hook", "reels_skip_rate", "views"],
+        [T["h_hook"], T["h_skip"], T["h_views"]]), T["best_hooks_note"]))
+    B.append(page.card(T["worst_hooks"], page.table(
+        sorted(settled, key=lambda r: -r["reels_skip_rate"])[:6],
+        ["hook", "reels_skip_rate", "views"],
+        [T["h_hook"], T["h_skip"], T["h_views"]])))
+    B.append("</div>")
+
+    B.append(page.card(T["best_cta"], page.table(
+        sorted(settled, key=lambda r: -r["comments_per_1k"])[:8],
+        ["hook", "comments_per_1k", "comments", "views", "reels_skip_rate"],
+        [T["h_hook"], T["h_cpk"], T["h_comments"], T["h_views"], T["h_skip"]],
+        bar="comments_per_1k"), T["best_cta_note"]))
+
+    P = []
+    for what, label, c, lower_better in patterns:
+        if not c:
+            P.append(f"<p class='note'>{page.md_inline(T['pattern_thin'].format(label=label)[2:])}</p>")
+            continue
+        hi = max(c["yes"], c["no"]) or 1
+        P.append(f"<div class='pat'><h3>{page.esc(what)}</h3>")
+        for side, alt in [("yes", ""), ("no", " alt")]:
+            v = c[side]
+            win = (v == min(c["yes"], c["no"])) if lower_better else (v == hi)
+            P.append(f"<span>{page.esc(c['label_' + side])} "
+                     f"<span class='note'>n={c[side + '_n']}</span></span>"
+                     f"<div class='track'><div class='fill{alt}' "
+                     f"style='--w:{100 * v / hi:.0f}%'></div>"
+                     f"<span class='val'>{v}{' ✓' if win else ''}</span></div>")
+        P.append("</div>")
+    P.append(f"<p class='note warn'>{page.esc(T['patterns_caveat'])}</p>")
+    B.append(page.card(T["patterns"], "".join(P)))
+
+    if fresh:
+        B.append(page.card(T["fresh"].format(days=min_age), page.table(
+            sorted(fresh, key=lambda r: r["ts"]),
+            ["hook", "ts", "views", "reach", "reels_skip_rate", "flag"],
+            [T["h_hook"], T["h_date"], T["h_views"], T["h_reach"], T["h_skip"], ""])))
+    if dead:
+        floor = statistics.median([r.get("reach") or 0 for r in rows]) * DEAD_REACH_FRACTION
+        B.append(page.card(T["dead"], page.table(
+            sorted(dead, key=lambda r: r["ts"]), ["hook", "ts", "views", "reach"],
+            [T["h_hook"], T["h_date"], T["h_views"], T["h_reach"]]),
+            T["dead_note"].format(floor=floor)))
+    if abbrev:
+        B.append(f"<p class='note'>{page.esc(T['abbrev'].format(codes=', '.join(abbrev)))}</p>")
+    return "".join(B)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="data/reels-insights.json")
@@ -319,7 +443,20 @@ def main():
                     help="save data/history/<date>.json and report what changed")
     ap.add_argument("--lang", default="en", choices=sorted(STRINGS),
                     help="language of the report and of the caption cues")
+    ap.add_argument("--no-open", action="store_true",
+                    help="write the dashboard but do not open the browser")
+    ap.add_argument("--demo", action="store_true",
+                    help="run on the bundled sample data, output to a temp folder")
     a = ap.parse_args()
+
+    if a.demo:
+        a.data = "data/reels-insights.sample.json"
+        a.out = os.path.join(tempfile.gettempdir(), "reel-loop-demo.md")
+        a.snapshot = False
+    if not os.path.exists(a.data):
+        sys.exit(f"no data at {a.data} yet.\n"
+                 "  try it first:   python3 tools/what_works.py --demo\n"
+                 "  then fill it:   see docs/fetching-data.md")
 
     T = STRINGS[a.lang]
     cues = {k: re.compile(v) for k, v in CUES[a.lang].items()}
@@ -336,9 +473,10 @@ def main():
     med_cpk = statistics.median([r["comments_per_1k"] for r in settled])
     medians = {"views": med_views, "skip": med_skip, "comments_per_1k": med_cpk}
 
-    diff_lines = None
+    diff_lines, prev = None, None
     if a.snapshot:
-        diff_lines = changes_since(previous_snapshot(today), rows, medians, T)
+        prev = previous_snapshot(today)
+        diff_lines = changes_since(prev, rows, medians, T)
 
     L = []
     A = L.append
@@ -404,8 +542,10 @@ def main():
          "p_cue", "p_nocue", "w_cpk"),
     ]
     any_found = False
+    patterns = []
     for pred, metric, ly, ln, what in checks:
         c = compare(settled, pred, metric, T[ly], T[ln])
+        patterns.append((T[what], T[ly], c, metric == "reels_skip_rate"))
         if not c:
             A(T["pattern_thin"].format(label=T[ly]))
             continue
@@ -448,6 +588,12 @@ def main():
         A(T["abbrev"].format(codes=", ".join(abbrev)))
 
     io.open(a.out, "w", encoding="utf-8").write("\n".join(L) + "\n")
+    html_out = page.write(
+        os.path.splitext(a.out)[0] + ".html", T["title"],
+        dashboard(T, a.data, today, min_age, rows, settled, fresh, dead,
+                  medians, prev, diff_lines, patterns, abbrev),
+        a.lang, open_it=not a.no_open)
+    print(f"dashboard: {html_out.resolve()}")
     print(f"wrote {a.out}")
     if a.snapshot:
         print(f"  snapshot: {save_snapshot(rows, today, medians)}"

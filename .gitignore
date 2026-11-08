@@ -1,6 +1,7 @@
 # your own numbers - the sample file is the one that ships
 data/reels-insights.json
 data/what-works.md
+data/what-works.html
 data/history/
 
 # reel_research.py output

@@ -8,11 +8,21 @@
 
 ---
 
+## מתחילים בפקודה אחת
+
+```bash
+git clone https://github.com/roykere-debug/reel-loop.git && cd reel-loop && ./setup.sh
+```
+
+מתקין מה שחסר (`ffmpeg`, `yt-dlp`, `whisper`) ופותח דשבורד דמו על נתוני דוגמה. מכאן והלאה הכל עמוד בדפדפן — בלי קבצי md לקרוא.
+
+---
+
 ## מה זה עושה
 
 ### 1. `what_works.py` — מה עובד *לכם*
 
-מקבל את מדדי הרילים שלכם ומוציא דוח מדורג:
+מקבל את מדדי הרילים שלכם ופותח דשבורד בדפדפן (`data/what-works.html`):
 
 - 10 המובילים בצפיות
 - **ההוקים הכי חזקים** לפי אחוז נטישה — מי החזיק את הצופה בשלוש השניות הראשונות
@@ -28,7 +38,7 @@
 python3 tools/reel_research.py "https://www.instagram.com/reel/XXXX/"
 ```
 
-מוריד אותו ומוציא: עובדות (מי, אורך, לייקים, תגובות, **יחס תגובות/לייקים**), גיליונות פריימים כל 3 שניות, גיליון צפוף של 6 השניות הראשונות, ותמלול עם חותמות זמן.
+מוריד אותו ובונה עמוד אחד, `research/<code>/report.html`: עובדות (מי, אורך, לייקים, תגובות, **יחס תגובות/לייקים**), גיליונות פריימים כל 3 שניות, גיליון צפוף של 6 השניות הראשונות, ותמלול עם חותמות זמן.
 
 הסקריפט עוצר שם בכוונה. לקרוא את הגיליונות ולהגיד *למה* הריל עבד — זו עבודה עם שיקול דעת, והיא של קלוד או שלכם.
 
@@ -36,8 +46,10 @@ python3 tools/reel_research.py "https://www.instagram.com/reel/XXXX/"
 
 ## התקנה
 
+`./setup.sh` עושה את כל זה. ידנית:
+
 ```bash
-git clone https://github.com/<your-user>/reel-loop.git
+git clone https://github.com/roykere-debug/reel-loop.git
 cd reel-loop
 pip install -q yt-dlp openai-whisper
 ```
@@ -57,13 +69,7 @@ sudo apt-get install -y ffmpeg
 נסו קודם על הדאטה לדוגמה:
 
 ```bash
-python3 tools/what_works.py --data data/reels-insights.sample.json --out /tmp/demo.md
-cat /tmp/demo.md
-```
-
-בעברית:
-```bash
-python3 tools/what_works.py --data data/reels-insights.sample.json --out /tmp/demo.md --lang he
+python3 tools/what_works.py --demo --lang he
 ```
 
 ואז עם הנתונים שלכם — ראו [docs/fetching-data.md](docs/fetching-data.md):
