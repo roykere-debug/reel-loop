@@ -24,3 +24,4 @@ Roy's single knowledge base is **Notion Memory** (Notion connector). This file i
 ## Language
 **Always answer Roy in Hebrew** — replies, status updates, summaries, questions, plans — even when the code, logs or docs are in English.
 Keep in English: commands, file names, identifiers, code, commit messages, PR bodies.
+In Hebrew, Roy's name is spelled **רוי** — never רועי.
